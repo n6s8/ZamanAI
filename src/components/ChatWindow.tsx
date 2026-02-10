@@ -1,5 +1,5 @@
 // src/components/ChatWindow.tsx
-import React, { useState } from 'react'
+import React, { useState, useCallback, useEffect, useMemo } from 'react'
 import { MessageList, type Msg } from './MessageList'
 import { MessageInput } from './MessageInput'
 import { chat } from '../lib/chat'
@@ -33,9 +33,20 @@ export const ChatWindow: React.FC = () => {
     const [items, setItems] = useState<Msg[]>([])
     const [voiceOn, setVoiceOn] = useState<boolean>(true)
     const [ttsHint, setTtsHint] = useState<string>('')
+    const [ttsMode, setTtsMode] = useState<'idle' | 'playing' | 'paused'>('idle')
+
+    // ✅ FIX: Poll TTS state periodically instead of on every render
+    useEffect(() => {
+        const interval = setInterval(() => {
+            const { mode } = tts.state()
+            setTtsMode(mode)
+        }, 200)
+
+        return () => clearInterval(interval)
+    }, [])
 
     /** Отправка запроса в модель + обновление памяти/профиля + TTS */
-    const send = async (text: string) => {
+    const send = useCallback(async (text: string) => {
         const userMsg: Msg = { id: crypto.randomUUID(), role: 'user', content: text }
         setItems(prev => [...prev, userMsg])
 
@@ -70,28 +81,35 @@ export const ChatWindow: React.FC = () => {
             if (!r.ok) setTtsHint(`TTS: ${r.error ?? 'ошибка'}`)
             else setTtsHint(r.used === 'server' ? 'Озвучивание: сервер' : 'Озвучивание: браузер (Web Speech)')
         }
-    }
+    }, [items, voiceOn]) // ✅ FIX: Added dependencies
 
     /** Повтор последнего ответа ассистента */
-    const replay = async () => {
+    const replay = useCallback(async () => {
         const lastAssistant = [...items].reverse().find(m => m.role === 'assistant')
         if (!lastAssistant?.content?.trim()) return
         await tts.speak(lastAssistant.content, { voice: 'alloy', format: 'mp3' })
-    }
+    }, [items]) // ✅ FIX: Memoized
 
     /** Пауза/продолжить TTS */
-    const togglePause = async () => {
-        const { mode } = tts.state()
-        if (mode === 'playing') await tts.pause()
-        else if (mode === 'paused') await tts.resume()
-    }
+    const togglePause = useCallback(async () => {
+        if (ttsMode === 'playing') await tts.pause()
+        else if (ttsMode === 'paused') await tts.resume()
+    }, [ttsMode]) // ✅ FIX: Memoized
 
     /** Остановить озвучивание */
-    const stop = async () => { await tts.stop() }
+    const stop = useCallback(async () => { 
+        await tts.stop() 
+    }, [])
 
-    const { mode } = tts.state()
-    const pauseTitle = mode === 'paused' ? 'Продолжить' : 'Пауза'
-    const pauseIcon = mode === 'paused' ? '⏯️ Продолжить' : '⏸️ Пауза'
+    // ✅ FIX: Memoize UI text
+    const pauseTitle = useMemo(() => 
+        ttsMode === 'paused' ? 'Продолжить' : 'Пауза', 
+        [ttsMode]
+    )
+    const pauseIcon = useMemo(() => 
+        ttsMode === 'paused' ? '⏯️ Продолжить' : '⏸️ Пауза', 
+        [ttsMode]
+    )
 
     return (
         <div style={{ display: 'grid', gridTemplateRows: 'auto 1fr auto', height: '100%' }}>
